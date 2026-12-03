@@ -67,8 +67,8 @@ error_logger = logging.getLogger("test_sample_ads_error")
 
 SAMPLE_ADS = [
     {
-        "id": 277746,
-        "destination_url": "https://kortuselectric.com/?gad_source=2&gad_campaignid=23510996077&gbraid=0AAAAApW_jgMuwwXpMJgRwgJypVXeOeAFd&gclid=EAIaIQobChMIiMaN8_aklAMVxwN2Bh2kBQtLEAEYAiAAEgLSffD_BwE",
+        "id": 277319,
+        "destination_url": "https://www.lenovo.com/us/en/creator/store/?cid=us:display:0wdj68",
     }
 ]
 

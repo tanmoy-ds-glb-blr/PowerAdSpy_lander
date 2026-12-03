@@ -63,4 +63,12 @@ LICENSE.chromedriver
 # ── User private commands ───────────────────────────────────────────────────
 command_to_run_landers/
 
+# Credentials are supplied at runtime via --env-file, never baked into images.
+.env
+.env.*
+!.env.example
+
+# Retained crawl artifacts belong on the deployment host, not in image layers.
+failed_artifacts/
+
 

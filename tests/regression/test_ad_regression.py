@@ -555,6 +555,64 @@ class AdScrapingRegressionTests(unittest.TestCase):
             if os.path.exists(temp_path):
                 os.remove(temp_path)
 
+    def test_screenshot_shopify_scroll_trigger_and_lazy_iframe_hydration(self):
+        """Shopify .scroll-trigger--offscreen sections and lazy data-src iframes must be revealed and captured."""
+        html = """
+        <!doctype html><html><head><style>
+          .scroll-trigger--offscreen { opacity: 0; transform: translateY(2rem); }
+        </style></head><body style="margin:0;padding:0;background:#fff">
+          <div style="height:1000px;background:#eee">Hero Section</div>
+          <section id="shopify-sec" class="scroll-trigger animate--slide-in scroll-trigger--offscreen"
+                   style="height:600px;background:#1b4332;color:#fff;padding:40px">
+            <h2>Shoppable Carousel</h2>
+          </section>
+          <div style="height:200px;background:#fff">Spacer</div>
+          <iframe id="lazy-frame" loading="lazy" data-src="https://iframe.example.test/lazy-widget"
+                  style="width:800px;height:400px;border:0;display:block"></iframe>
+          <div style="height:400px;background:#f5f5f5">Footer</div>
+        </body></html>
+        """
+        page, temp_path = self._render_in_browser(html)
+        old_cwd = os.getcwd()
+        try:
+            page.route(
+                "https://iframe.example.test/**",
+                lambda route: route.fulfill(
+                    status=200,
+                    content_type="text/html",
+                    body="<html><body style='margin:0;background:#0b5394;color:#fff'><h1>Lazy Iframe</h1></body></html>",
+                ),
+            )
+            with tempfile.TemporaryDirectory() as folder:
+                try:
+                    os.chdir(folder)
+                    result = capture_page(page, "shopify_scroll_iframe", "reg_instance")
+                    self.assertEqual(result.state, "full")
+                    self.assertLessEqual(result.final_bytes, 1048576)
+
+                    # 1. Verify .scroll-trigger--offscreen was removed and section is visible
+                    st = page.evaluate("() => ({cls: document.querySelector('#shopify-sec').className, op: getComputedStyle(document.querySelector('#shopify-sec')).opacity})")
+                    self.assertNotIn("scroll-trigger--offscreen", st["cls"])
+                    self.assertEqual(st["op"], "1")
+
+                    # 2. Verify lazy iframe was promoted to eager and data-src moved to src
+                    ifr = page.evaluate("() => ({loading: document.querySelector('#lazy-frame').loading, src: document.querySelector('#lazy-frame').getAttribute('src')})")
+                    self.assertEqual(ifr["loading"], "eager")
+                    self.assertEqual(ifr["src"], "https://iframe.example.test/lazy-widget")
+
+                    # 3. Verify both regions are painted (not blank white) in the saved screenshot
+                    with Image.open(result.image_path) as im:
+                        sec_px = im.getpixel((400, min(im.height - 10, 1300)))
+                        self.assertLess(sum(sec_px) / 3, 200, f"Shopify scroll-trigger section was blank/white: pixel={sec_px}")
+                        ifr_px = im.getpixel((400, min(im.height - 10, 2000)))
+                        self.assertLess(sum(ifr_px) / 3, 200, f"Lazy iframe region was blank/white: pixel={ifr_px}")
+                finally:
+                    os.chdir(old_cwd)
+        finally:
+            page.close()
+            if os.path.exists(temp_path):
+                os.remove(temp_path)
+
 
 if __name__ == "__main__":
     unittest.main()

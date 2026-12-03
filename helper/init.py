@@ -5,6 +5,9 @@ import requests
 import traceback
 import csv
 import logging
+import ipaddress
+import random
+from urllib.parse import quote
 from playwright.sync_api import sync_playwright
 from config import Config
 from helper.proxy_health import ProxyUnavailableError, sanitize_error
@@ -13,7 +16,7 @@ _log = logging.getLogger("lander")
 
 _BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _SETUP_DIR = os.path.join(_BASE_DIR, "setup")
-_BRD_CSV = os.path.join(_BASE_DIR, "helper", "ips-pas2026-02-05T07_41_53.550Z.csv")
+_BRD_CSV = os.path.join(_BASE_DIR, "helper", "ips-isp_proxy12026-12-03T07_34_01.168Z.csv")
 
 _BRD_SUPERPROXY = "brd.superproxy.io"
 _BRD_PORT = "44445"
@@ -111,22 +114,31 @@ def _load_brd_ip_map() -> dict:
     if not os.path.isfile(_BRD_CSV):
         _log.warning("[BRD] CSV not found at %s. Will use superproxy gateway.", _BRD_CSV)
         return ip_map
-    with open(_BRD_CSV, newline="", encoding="utf-8") as f:
+    with open(_BRD_CSV, newline="", encoding="utf-8-sig") as f:
         reader = csv.DictReader(f)
         for row in reader:
-            ip = (row.get("ip") or row.get("IP") or "").strip()
-            geo = (row.get("geolocation") or row.get("Geolocation") or "").strip()
+            row = {str(key).strip().lower(): value for key, value in row.items()}
+            ip = (row.get("ip") or "").strip()
+            geo = (row.get("geo location") or row.get("geolocation") or "").strip()
             if not ip or not geo:
                 continue
+            try:
+                ip = str(ipaddress.IPv4Address(ip))
+            except ipaddress.AddressValueError:
+                continue
             iso = _geo_to_iso(geo)
-            ip_map.setdefault(iso, []).append(ip)
+            if len(iso) != 2 or not iso.isascii() or not iso.isalpha():
+                continue
+            addresses = ip_map.setdefault(iso, [])
+            if ip not in addresses:
+                addresses.append(ip)
     return ip_map
 
 _BRD_IP_MAP = _load_brd_ip_map()
 
 def _get_brd_host(iso: str = None) -> str:
     # Always route through the official Bright Data superproxy gateway.
-    # Bright Data dynamically routes to the correct country via the username: -country-{iso}
+    # Select the exit IP/country through the username, not the gateway hostname.
     return f"{_BRD_SUPERPROXY}:{_BRD_PORT}"
 
 def _get_brd_credentials():
@@ -136,11 +148,21 @@ def _get_brd_credentials():
         os.environ.get("BRIGHT_DATA_PASSWORD", ""),
     )
 
-def _get_proxy_url(iso: str) -> str:
+def _get_brd_username(iso: str) -> str:
+    """Choose a country-matched allocated IP; retain country routing if unlisted."""
+    customer, _password = _get_brd_credentials()
+    country = str(iso or "us").strip().lower()
+    addresses = _BRD_IP_MAP.get(country, [])
+    if addresses:
+        return f"{customer}-ip-{random.choice(addresses)}"
+    return f"{customer}-country-{country}"
+
+
+def _get_proxy_url(iso: str, proxy_username=None) -> str:
     host_port = _get_brd_host(iso)
-    customer, password = _get_brd_credentials()
-    user = f"{customer}-country-{iso}"
-    return f"http://{user}:{password}@{host_port}"
+    _customer, password = _get_brd_credentials()
+    user = proxy_username if proxy_username is not None else _get_brd_username(iso)
+    return f"http://{quote(user, safe='')}:{quote(password, safe='')}@{host_port}"
 
 def _resolve_chrome_paths():
     """Detect available Google Chrome executable."""
@@ -280,7 +302,7 @@ def init_dc(iso, headless=None, verify_egress=True):
                 )
             host_port = _get_brd_host(iso)
             host, port = host_port.rsplit(":", 1)
-            brd_user = f"{brd_customer}-country-{iso}"
+            brd_user = _get_brd_username(iso)
             bypass_list = "localhost,127.0.0.1"
             launch_kwargs["proxy"] = {
                 "server": f"http://{host}:{port}",
@@ -320,7 +342,8 @@ def init_dc(iso, headless=None, verify_egress=True):
             effective_user_agent = user_agent or DEFAULT_USER_AGENT
         r_session.headers.update({"user-agent": effective_user_agent})
         if use_proxy:
-            proxy_url = _get_proxy_url(iso)
+            # Reuse the exact browser selection; do not randomly choose a second IP.
+            proxy_url = _get_proxy_url(iso, proxy_username=brd_user)
             no_proxy_domains = "localhost,127.0.0.1"
             r_session.proxies = {"http": proxy_url, "https": proxy_url, "no": no_proxy_domains}
             masked = proxy_url.split("@")[-1] if "@" in proxy_url else proxy_url
