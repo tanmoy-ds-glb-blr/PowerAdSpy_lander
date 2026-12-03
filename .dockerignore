@@ -70,5 +70,7 @@ command_to_run_landers/
 
 # Retained crawl artifacts belong on the deployment host, not in image layers.
 failed_artifacts/
+runtime_state/
+deployment_backups/
 
 
