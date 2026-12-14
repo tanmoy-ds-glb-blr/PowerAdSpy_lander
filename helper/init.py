@@ -3,10 +3,7 @@ import shutil
 import tempfile
 import requests
 import traceback
-import csv
 import logging
-import ipaddress
-import random
 from urllib.parse import quote
 from playwright.sync_api import sync_playwright
 from config import Config
@@ -16,8 +13,6 @@ _log = logging.getLogger("lander")
 
 _BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _SETUP_DIR = os.path.join(_BASE_DIR, "setup")
-_BRD_CSV = os.path.join(_BASE_DIR, "helper", "ips-isp_proxy12026-12-03T07_34_01.168Z.csv")
-
 _BRD_SUPERPROXY = "brd.superproxy.io"
 _BRD_PORT = "44445"
 _BRD_CUSTOMER = os.environ.get("BRIGHT_DATA_CUSTOMER", "")
@@ -109,33 +104,6 @@ def _geo_to_iso(geo: str) -> str:
     base = geo.split("(")[0].strip().lower()
     return _COUNTRY_NAME_TO_ISO.get(base, base[:2].lower())
 
-def _load_brd_ip_map() -> dict:
-    ip_map = {}
-    if not os.path.isfile(_BRD_CSV):
-        _log.warning("[BRD] CSV not found at %s. Will use superproxy gateway.", _BRD_CSV)
-        return ip_map
-    with open(_BRD_CSV, newline="", encoding="utf-8-sig") as f:
-        reader = csv.DictReader(f)
-        for row in reader:
-            row = {str(key).strip().lower(): value for key, value in row.items()}
-            ip = (row.get("ip") or "").strip()
-            geo = (row.get("geo location") or row.get("geolocation") or "").strip()
-            if not ip or not geo:
-                continue
-            try:
-                ip = str(ipaddress.IPv4Address(ip))
-            except ipaddress.AddressValueError:
-                continue
-            iso = _geo_to_iso(geo)
-            if len(iso) != 2 or not iso.isascii() or not iso.isalpha():
-                continue
-            addresses = ip_map.setdefault(iso, [])
-            if ip not in addresses:
-                addresses.append(ip)
-    return ip_map
-
-_BRD_IP_MAP = _load_brd_ip_map()
-
 def _get_brd_host(iso: str = None) -> str:
     # Always route through the official Bright Data superproxy gateway.
     # Select the exit IP/country through the username, not the gateway hostname.
@@ -149,12 +117,9 @@ def _get_brd_credentials():
     )
 
 def _get_brd_username(iso: str) -> str:
-    """Choose a country-matched allocated IP; retain country routing if unlisted."""
+    """Request an available Bright Data exit in the requested country."""
     customer, _password = _get_brd_credentials()
     country = str(iso or "us").strip().lower()
-    addresses = _BRD_IP_MAP.get(country, [])
-    if addresses:
-        return f"{customer}-ip-{random.choice(addresses)}"
     return f"{customer}-country-{country}"
 
 
